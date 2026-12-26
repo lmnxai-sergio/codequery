@@ -60,15 +60,26 @@ unchanged.
 ```bash
 dotnet build -c Release          # build cq -> bin/Release/net11.0/cq
 tests/run-tests.sh               # fixture battery only
-CQ_TARGET=~/xiaomi/diadem-src tests/run-tests.sh   # + external battery
-CQ_BIN=/path/to/other/cq tests/run-tests.sh        # test a different build
+CQ_TARGET=/path/to/your-sln-dir tests/run-tests.sh  # + external battery
+CQ_BIN=/path/to/other/cq tests/run-tests.sh         # test a different build
 ```
+
+When setting `CQ_TARGET`, replace `/path/to/your-sln-dir` with the actual
+path to a **.NET C# solution you want to test against** — a directory
+containing a `.sln`/`.slnx` (or a single `.csproj`), restorable with the
+installed .NET SDK. The external battery runs cq against that solution the
+same way you would use it on your own code.
 
 ## Env vars and dependencies
 
 - `CQ_BIN` — cq binary under test. Default: `<repo>/bin/Release/net11.0/cq`.
-- `CQ_TARGET` — optional external target dir (e.g. `~/xiaomi/diadem-src`);
-  when set and existing, the external battery also runs.
+- `CQ_TARGET` — optional external target dir. When set and existing, the
+  external battery also runs against it. The battery's queries and pinned
+  counts reference **diadem-src**, an internal project used as the sample
+  during development — it is not part of this repo. Point `CQ_TARGET` at any
+  solution you have; the queries will only match if it happens to contain the
+  same symbol names (the fixture battery is the self-contained, always-green
+  part — the external battery is an optional smoke test for a real solution).
 - Requires: `cq` (built), `python3` (JSON validation), `dotnet` (fixture).
 
 ## Known open issues (suite must NOT fail on them)
@@ -81,11 +92,17 @@ CQ_BIN=/path/to/other/cq tests/run-tests.sh        # test a different build
 
 ## External battery caveat
 
-Pinned counts (refs DbExecutor=5, callers DbExecutor=4,
-implementors IEmailSendingService=1, inheritors ServiceProviderException=6,
-inheritors Exception=11) were measured against diadem-src@2026-12-26 and may
-drift as that repo evolves. Mismatches are reported as `ADVISORY-FAIL` and do
-not affect the exit status.
+The external battery's queries and pinned counts (refs DbExecutor=5, callers
+DbExecutor=4, implementors IEmailSendingService=1, inheritors
+ServiceProviderException=6, inheritors Exception=11) were measured against
+**diadem-src**, an internal project used as the development sample — it is
+not part of this public repo. Against any other solution, the symbol-specific
+queries will mostly miss (advisory failures, not suite failures); the
+generic cases (batch query exits cleanly, `--json` validity, the D7
+no-solution check) still exercise real behavior. If you want a fully
+meaningful external run, either adapt the pinned symbol names to your own
+solution or just rely on the fixture battery. Mismatches are reported as
+`ADVISORY-FAIL` and never affect the exit status.
 
 Note: semantic `implementors` includes interfaces extending the target (per
 fix-qa-defects): `implementors IWidget` = 2 (FastWidget + ITool);

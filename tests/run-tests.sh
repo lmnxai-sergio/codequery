@@ -602,7 +602,7 @@ end_case
 
 if [ -n "$CQ_TARGET" ]; then
     echo "--- external battery: $CQ_TARGET"
-    echo "    (counts pinned to diadem-src@2026-12-26; drift is reported as advisory)"
+    echo "    (counts pinned to a sample internal project; drift is reported as advisory)"
     EXT_TARGET="$CQ_TARGET"
 
     begin_case "external symbols batch finds all four pinned types"
