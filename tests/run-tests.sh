@@ -27,6 +27,8 @@ SCRATCH_DIRS=()
 CASE_NUM=0
 CASE_DESC=""
 CASE_FAILED=0
+CASE_START_NS=0
+BATTERY_START_NS="$(date +%s%N)"
 TMP_ERR="$(mktemp)"
 TMP_BUILD="$(mktemp)"
 
@@ -81,6 +83,14 @@ begin_case() {
     CASE_NUM=$((CASE_NUM + 1))
     CASE_DESC="$1"
     CASE_FAILED=0
+    CASE_START_NS="$(date +%s%N)"
+}
+
+# Elapsed seconds since begin_case, formatted as "1.23" (2 decimals).
+case_elapsed() {
+    local delta_ns
+    delta_ns=$(( $(date +%s%N) - CASE_START_NS ))
+    printf '%d.%02d' $(( delta_ns / 1000000000 )) $(( (delta_ns / 1000000) % 1000 / 10 ))
 }
 
 fail_case() {
@@ -91,11 +101,11 @@ fail_case() {
 end_case() {
     if [ "$CASE_FAILED" -eq 0 ]; then
         PASS=$((PASS + 1))
-        echo "PASS [$CASE_NUM] $CASE_DESC"
+        printf 'PASS [%s] %s [%6ss]\n' "$CASE_NUM" "$CASE_DESC" "$(case_elapsed)"
     else
         FAIL=$((FAIL + 1))
         FAILED_CASES+=("$CASE_NUM")
-        echo "FAIL [$CASE_NUM] $CASE_DESC"
+        printf 'FAIL [%s] %s [%6ss]\n' "$CASE_NUM" "$CASE_DESC" "$(case_elapsed)"
     fi
 }
 
@@ -104,12 +114,23 @@ end_case() {
 end_case_advisory() {
     if [ "$CASE_FAILED" -eq 0 ]; then
         PASS=$((PASS + 1))
-        echo "PASS [$CASE_NUM] $CASE_DESC"
+        printf 'PASS [%s] %s [%6ss]\n' "$CASE_NUM" "$CASE_DESC" "$(case_elapsed)"
     else
         ADVISORY=$((ADVISORY + 1))
         ADVISORY_CASES+=("$CASE_NUM")
-        echo "ADVISORY-FAIL [$CASE_NUM] $CASE_DESC (external count drift; see README)"
+        printf 'ADVISORY-FAIL [%s] %s [%6ss] (external count drift; see README)\n' "$CASE_NUM" "$CASE_DESC" "$(case_elapsed)"
     fi
+}
+
+# First 3 lines of a stream, capped at 200 chars, newlines flattened to '|'
+# so failure messages stay single-line. Used only in FAIL diagnostics.
+output_head() {
+    local text
+    text="$(printf '%s' "$1" | head -n 3 | tr '\n' '|')"
+    if [ "${#text}" -gt 200 ]; then
+        text="${text:0:200}..."
+    fi
+    printf '%s' "$text"
 }
 
 assert_exit() {
@@ -119,7 +140,7 @@ assert_exit() {
 }
 
 assert_stdout_contains() {
-    printf '%s' "$OUT" | grep -qF -- "$1" || fail_case "stdout does not contain: $1"
+    printf '%s' "$OUT" | grep -qF -- "$1" || fail_case "stdout does not contain: $1 (actual head: $(output_head "$OUT"))"
 }
 
 assert_stdout_not_contains() {
@@ -127,19 +148,20 @@ assert_stdout_not_contains() {
 }
 
 assert_stderr_contains() {
-    printf '%s' "$ERR" | grep -qF -- "$1" || fail_case "stderr does not contain: $1"
+    printf '%s' "$ERR" | grep -qF -- "$1" || fail_case "stderr does not contain: $1 (actual head: $(output_head "$ERR"))"
 }
 
 # Parses the "semantic: N result(s) ..." / "syntax: N result(s) ..." stderr line.
 assert_result_count() {
-    local n
-    n="$(printf '%s' "$ERR" | sed -nE 's/^(semantic|syntax): ([0-9]+) result\(s\).*/\2/p' | head -n 1)"
+    local n line
+    line="$(printf '%s' "$ERR" | sed -nE 's/^(semantic|syntax): [0-9]+ result\(s\).*/&/p' | head -n 1)"
+    n="$(printf '%s' "$line" | sed -nE 's/^(semantic|syntax): ([0-9]+) result\(s\).*/\2/p')"
     if [ -z "$n" ]; then
         fail_case "no 'N result(s)' line found on stderr"
         return
     fi
     if [ "$n" -ne "$1" ]; then
-        fail_case "result count $n, expected $1"
+        fail_case "result count $n, expected $1 (progress line: $line)"
     fi
 }
 
@@ -532,6 +554,48 @@ assert_exit 0
 assert_result_count 1
 end_case
 
+echo "--- fixture battery: multi-project solution (Fixture + Fixture2)"
+# Fixture2 is an independent project (no ProjectReference): the goal is
+# multiple compilations in one solution load, exercising parallel
+# GetCompilationAsync ordering.
+
+begin_case "multi-project: symbols SecondWidget = 1 (second project loads)"
+run -s "$FIXTURE_SLNX" symbols SecondWidget
+assert_exit 0
+assert_result_count 1
+assert_stdout_contains "fixture2/SecondWidget.cs"
+assert_stdout_contains "public class SecondWidget"
+end_case
+
+begin_case "multi-project: comma-list symbols FastWidget,SecondWidget = 2"
+run -s "$FIXTURE_SLNX" symbols FastWidget,SecondWidget
+assert_exit 0
+assert_result_count 2
+assert_stdout_contains "fixture/Widget.cs"
+assert_stdout_contains "fixture2/SecondWidget.cs"
+end_case
+
+begin_case "multi-project: outline WidgetService,SecondWidget deterministic over two loads"
+run -s "$FIXTURE_SLNX" outline WidgetService,SecondWidget
+assert_exit 0
+assert_result_count 8
+FIRST1="$(printf '%s' "$OUT" | head -n 1)"
+run -s "$FIXTURE_SLNX" outline WidgetService,SecondWidget
+assert_exit 0
+assert_result_count 8
+FIRST2="$(printf '%s' "$OUT" | head -n 1)"
+if [ "$FIRST1" != "$FIRST2" ]; then
+    fail_case "first output line differs between the two runs: '$FIRST1' vs '$FIRST2' (parallel-load ordering regression)"
+fi
+end_case
+
+begin_case "multi-project: syntax outline SecondWidget = 2"
+run -s "$FIXTURE_SLNX" --syntax outline SecondWidget
+assert_exit 0
+assert_result_count 2
+assert_stdout_contains "class SecondWidget"
+end_case
+
 # ============================================================================
 # External battery (only when CQ_TARGET points at an existing directory)
 # ============================================================================
@@ -611,8 +675,10 @@ fi
 # Summary
 # ============================================================================
 
+TOTAL_ELAPSED=$(( $(date +%s%N) - BATTERY_START_NS ))
+TOTAL_SECONDS="$(printf '%d.%02d' $(( TOTAL_ELAPSED / 1000000000 )) $(( (TOTAL_ELAPSED / 1000000) % 1000 / 10 )))"
 echo
-echo "summary: $PASS passed, $FAIL failed, $ADVISORY advisory (total cases: $CASE_NUM)"
+echo "summary: $PASS passed, $FAIL failed, $ADVISORY advisory (total cases: $CASE_NUM; total time: ${TOTAL_SECONDS}s)"
 if [ "$FAIL" -gt 0 ]; then
     echo "failed cases: ${FAILED_CASES[*]}"
 fi
