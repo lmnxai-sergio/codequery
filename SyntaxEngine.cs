@@ -18,10 +18,23 @@ internal static class SyntaxEngine
         query = query.Trim();
         if (query.Length == 0)
             throw new ArgumentException("empty query");
-        string simple = query.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[^1];
+
+        var names = SemanticEngine.Names(query);
+        if (names.Count > 1 && command is not ("symbols" or "outline"))
+        {
+            Console.Error.WriteLine($"warning: '{command}' accepts a single query; use the first name only");
+            names = names[..1];
+        }
+
+        // resolve the trailing dot segment once per name, not per parsed file
+        var simples = new string[names.Count];
+        for (int i = 0; i < names.Count; i++)
+            simples[i] = names[i].Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[^1];
 
         // stream one file at a time so only a single parse tree is alive at once
         var results = new List<QueryResult>();
+        if (names.Count == 0)
+            return results;
         // names of every declaration seen while scanning, used only to suggest
         // alternatives when a symbols query matches nothing
         HashSet<string>? seenNames = command == "symbols" ? new HashSet<string>(StringComparer.Ordinal) : null;
@@ -44,22 +57,28 @@ internal static class SyntaxEngine
             switch (command)
             {
                 case "symbols":
-                    ScanSymbols(results, root, f, tree, simple, seenNames);
+                    foreach (var simple in simples)
+                        ScanSymbols(results, root, f, tree, simple, seenNames);
                     break;
                 case "callers":
-                    ScanReferences(results, root, f, tree, simple, invocationOnly: true);
+                    foreach (var simple in simples)
+                        ScanReferences(results, root, f, tree, simple, invocationOnly: true);
                     break;
                 case "refs":
-                    ScanReferences(results, root, f, tree, simple, invocationOnly: false);
+                    foreach (var simple in simples)
+                        ScanReferences(results, root, f, tree, simple, invocationOnly: false);
                     break;
                 case "implementors" or "inheritors":
-                    ScanDerived(results, root, f, tree, simple);
+                    foreach (var simple in simples)
+                        ScanDerived(results, root, f, tree, simple);
                     break;
                 case "outline":
-                    ScanOutline(results, root, f, tree, simple);
+                    foreach (var simple in simples)
+                        ScanOutline(results, root, f, tree, simple);
                     break;
                 case "body":
-                    ScanBody(results, root, f, tree, simple);
+                    foreach (var simple in simples)
+                        ScanBody(results, root, f, tree, simple);
                     break;
                 default:
                     throw new ArgumentException($"unknown command: {command}");
