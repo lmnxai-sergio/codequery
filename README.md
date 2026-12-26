@@ -21,7 +21,7 @@ Put it on `PATH`, alias it, or call it by full path. Works on Linux/macOS/Window
 cq [-s <dir|sln|slnx|csproj>] [--syntax] [-j] <command> <query>
 ```
 
-Without `-s`, cq walks up from the current directory until it finds a `.sln`/`.slnx`. Query by **type or member name**, never by file name. Trailing `()` on methods is optional (`body RunAsync()` ≡ `body RunAsync`).
+Without `-s`, cq walks up from the current directory until it finds a `.sln`/`.slnx` (a bare `.csproj` in the current directory also works). If no project file is found in or above the cwd, cq prints an error on stderr and exits `2`. Query by **type or member name**, never by file name. Trailing `()` on methods is optional (`body RunAsync()` ≡ `body RunAsync`).
 
 ### Commands
 
