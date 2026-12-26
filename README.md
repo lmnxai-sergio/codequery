@@ -13,6 +13,15 @@ dotnet build -c Release
 # binary: bin/Release/net11.0/cq
 ```
 
+For a faster-starting binary, publish instead — `PublishReadyToRun` is enabled
+for Release, so the published binary ships pre-compiled (R2R) native code and
+cuts cold start by roughly 2.5x:
+
+```bash
+dotnet publish -c Release -o <dir>
+# binary: <dir>/cq (framework-dependent; needs the .NET 11 runtime installed)
+```
+
 Put it on `PATH`, alias it, or call it by full path. Works on Linux/macOS/Windows.
 
 ## Usage

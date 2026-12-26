@@ -11,6 +11,11 @@
     <TieredPGO>true</TieredPGO>
   </PropertyGroup>
 
+  <!-- Publish-time codegen only; plain dotnet build output is unaffected. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- Test fixture sources under tests/ must never compile into the cq binary
          (stale fixture obj/ artifacts would also break the root build with CS0579). -->
