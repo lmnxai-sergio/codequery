@@ -11,6 +11,11 @@
     <TieredPGO>true</TieredPGO>
   </PropertyGroup>
 
+  <!-- Publish-time codegen only; plain dotnet build output is unaffected. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.Build.Locator" Version="1.11.2" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.12.0" />
