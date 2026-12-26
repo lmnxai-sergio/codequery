@@ -73,12 +73,22 @@ internal sealed class SemanticEngine
             solution = await workspace.OpenSolutionAsync(target, (IProgress<ProjectLoadProgress>?)null, CancellationToken.None);
         }
 
-        var compilations = new List<Compilation>();
+        var csProjects = new List<Project>();
         foreach (var p in solution.Projects)
         {
-            if (p.Language != LanguageNames.CSharp)
-                continue;
-            var c = await p.GetCompilationAsync();
+            if (p.Language == LanguageNames.CSharp)
+                csProjects.Add(p);
+        }
+
+        var compilationTasks = new Task<Compilation?>[csProjects.Count];
+        for (var i = 0; i < csProjects.Count; i++)
+            compilationTasks[i] = csProjects[i].GetCompilationAsync();
+
+        var allCompilations = await Task.WhenAll(compilationTasks);
+
+        var compilations = new List<Compilation>(allCompilations.Length);
+        foreach (var c in allCompilations)
+        {
             if (c is not null)
                 compilations.Add(c);
         }
