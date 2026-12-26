@@ -4,6 +4,25 @@ cq — a Roslyn-backed CLI that lets AI coding agents navigate C# solutions with
 
 An agent that greps and cats pays for every file it opens. cq answers the questions an agent actually asks — *where is this defined, what does it look like, who calls it* — with symbol-level answers instead of file dumps.
 
+## Changelog
+
+### 2026-12-26
+
+- **Performance**
+  - Parallelized compilation creation across projects (`Task.WhenAll` in the solution load) — ~11% faster solution load on multi-project solutions.
+  - Enabled `PublishReadyToRun` for Release publishes — the published binary starts ~2.6× faster (0.09 s vs 0.24 s cold start).
+- **Correctness fixes (from a full QA pass against a real solution)**
+  - `--syntax` mode (and the automatic syntax fallback) now exit `1` on zero results, matching semantic mode; agents scripting on exit codes no longer misread "not found" as "success".
+  - `refs` now includes declaration sites, as documented — previously it was identical to `callers`.
+  - `inheritors` now resolves BCL base types (`inheritors Exception`) and lists solution-defined derived types.
+  - Did-you-mean suggestions now fire for `refs`/`callers` misses and in syntax mode (prefix/substring matches).
+  - `--json` output is no longer truncated at ~200 chars — machine consumers get full signatures (human-readable output still trims long lines).
+  - `body` on a field without an initializer returns the full field declaration instead of the bare name.
+  - Running with no `-s` from a directory with no solution/project in or above it now fails fast (`exit 2`) with a clear error instead of silently loading an empty cwd.
+  - `--syntax` mode now splits comma-separated name lists for `symbols`/`outline` and warns on multi-name queries to single-name commands, matching semantic mode.
+- **Test suite**
+  - Added `tests/run-tests.sh`: 62-case reusable suite (52 fixture + 10 optional external-target cases) with a self-contained multi-project fixture solution, per-case timing, and richer failure diagnostics. Run `bash tests/run-tests.sh` after building; set `CQ_TARGET=<dir>` to add the external battery.
+
 ## Build
 
 Requires the .NET 11 SDK.
