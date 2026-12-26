@@ -116,8 +116,8 @@ internal sealed class SemanticEngine
     private async Task<List<QueryResult>> ExecuteSingleAsync(string command, string query) => command switch
     {
         "symbols" => FindSymbols(query),
-        "callers" => await ReferencesAsync(query, excludeDeclarations: true),
-        "refs" => await ReferencesAsync(query, excludeDeclarations: false),
+        "callers" => await ReferencesAsync(command, query, excludeDeclarations: true),
+        "refs" => await ReferencesAsync(command, query, excludeDeclarations: false),
         "implementors" => FindImplementors(query),
         "inheritors" => FindInheritors(query),
         "outline" => Outline(query),
@@ -306,11 +306,23 @@ internal sealed class SemanticEngine
     }
 
 
-    private async Task<List<QueryResult>> ReferencesAsync(string query, bool excludeDeclarations)
+    private async Task<List<QueryResult>> ReferencesAsync(string command, string query, bool excludeDeclarations)
     {
         var results = new List<QueryResult>();
         foreach (var sym in Resolve(query))
         {
+            if (!excludeDeclarations)
+            {
+                // FindReferencesAsync groups carry reference sites only; declaration
+                // locations must be added explicitly to honor the refs contract
+                foreach (var dr in sym.DeclaringSyntaxReferences)
+                {
+                    var decl = dr.GetSyntax().GetLocation();
+                    var declSpan = decl.GetLineSpan();
+                    results.Add(new QueryResult(Rel(declSpan.Path), declSpan.StartLinePosition.Line + 1, KindOf(sym), LineText(decl)));
+                }
+            }
+
             var refs = await SymbolFinder.FindReferencesAsync(sym, _solution);
             foreach (var r in refs)
             {
@@ -325,6 +337,9 @@ internal sealed class SemanticEngine
                 }
             }
         }
+
+        if (results.Count == 0)
+            WarnNoMatch(query, command);
         return Dedup(results);
     }
 
@@ -348,6 +363,8 @@ internal sealed class SemanticEngine
     private List<QueryResult> FindInheritors(string query)
     {
         var targets = Resolve(query).OfType<INamedTypeSymbol>().Select(FullName).ToHashSet();
+        if (targets.Count == 0 && ResolveExternalType(query) is { } external)
+            targets.Add(FullName(external));
         if (targets.Count == 0)
             throw new InvalidOperationException($"no type named '{query}'");
 
@@ -369,6 +386,52 @@ internal sealed class SemanticEngine
                 results.Add(TypeResult(type));
         }
         return Dedup(results);
+    }
+
+    // Resolve() only searches source-declared symbols, so BCL base types like
+    // System.Exception are invisible to inheritors without this fallback
+    private INamedTypeSymbol? ResolveExternalType(string query)
+    {
+        if (query.IndexOf('.') >= 0)
+        {
+            foreach (var c in _compilations)
+            {
+                if (c.GetTypeByMetadataName(query) is { } qualified)
+                    return qualified;
+            }
+            return null;
+        }
+
+        // the simple name lives in some referenced assembly's global namespace
+        foreach (var c in _compilations)
+        {
+            if (FindTypeIn(c.Assembly.GlobalNamespace, query) is { } found)
+                return found;
+            foreach (var r in c.References)
+            {
+                if (c.GetAssemblyOrModuleSymbol(r) is IAssemblySymbol asm &&
+                    FindTypeIn(asm.GlobalNamespace, query) is { } external)
+                    return external;
+            }
+        }
+        return null;
+    }
+
+    private static INamedTypeSymbol? FindTypeIn(INamespaceSymbol ns, string name)
+    {
+        foreach (var member in ns.GetMembers())
+        {
+            if (member is INamespaceSymbol child)
+            {
+                if (FindTypeIn(child, name) is { } found)
+                    return found;
+            }
+            else if (member is INamedTypeSymbol type && type.Name == name)
+            {
+                return type;
+            }
+        }
+        return null;
     }
 
     private IEnumerable<INamedTypeSymbol> AllTypes()
@@ -459,6 +522,10 @@ internal sealed class SemanticEngine
             foreach (var dr in sym.DeclaringSyntaxReferences)
             {
                 var node = dr.GetSyntax();
+                // a bare variable declarator shows only the field name; the enclosing
+                // declaration carries the type and modifiers
+                if (node is VariableDeclaratorSyntax && node.Parent?.Parent is FieldDeclarationSyntax or EventFieldDeclarationSyntax)
+                    node = node.Parent.Parent;
                 var span = node.GetLocation().GetLineSpan();
                 results.Add(new QueryResult(Rel(span.Path), span.StartLinePosition.Line + 1, KindOf(sym), node.ToString()));
             }
@@ -586,7 +653,7 @@ internal sealed class SemanticEngine
         if (idx < 0 || idx >= lines.Count)
             return "";
         var text = lines[idx].ToString().Trim();
-        return text.Length > 200 ? text[..200] + "…" : text;
+        return text;
     }
 
     private static string KindOf(ISymbol s) => s switch

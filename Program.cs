@@ -61,7 +61,12 @@ internal static class Program
             return 2;
         }
 
-        string targetPath = ResolveTarget(target);
+        string? targetPath = ResolveTarget(target);
+        if (targetPath is null)
+        {
+            Console.Error.WriteLine($"no .slnx/.sln/.csproj found in or above {Directory.GetCurrentDirectory()}");
+            return 2;
+        }
         var sw = Stopwatch.StartNew();
 
         if (!forceSyntax)
@@ -92,14 +97,14 @@ internal static class Program
                     Console.Error.WriteLine($"error: {ex.Message}");
                     return 1;
                 }
-                return 0;
             }
         }
 
         sw.Restart();
+        List<QueryResult> syntaxResults;
         try
         {
-            var syntaxResults = SyntaxEngine.Execute(targetPath, command, query);
+            syntaxResults = SyntaxEngine.Execute(targetPath, command, query);
             Console.Error.WriteLine($"syntax: {syntaxResults.Count} result(s) in {sw.ElapsedMilliseconds} ms");
             Results.Print(syntaxResults, json);
         }
@@ -108,15 +113,16 @@ internal static class Program
             Console.Error.WriteLine($"error: {ex.Message}");
             return 1;
         }
-        return 0;
+        return syntaxResults.Count > 0 ? 0 : 1;
     }
 
-    private static string ResolveTarget(string? target)
+    private static string? ResolveTarget(string? target)
     {
         if (target is not null)
             return target;
 
-        var dir = Directory.GetCurrentDirectory();
+        var cwd = Directory.GetCurrentDirectory();
+        var dir = cwd;
         while (true)
         {
             if (Directory.EnumerateFiles(dir, "*.slnx").Any() ||
@@ -124,9 +130,14 @@ internal static class Program
                 return dir;
             var parent = Directory.GetParent(dir);
             if (parent is null)
-                return Directory.GetCurrentDirectory();
+                break;
             dir = parent.FullName;
         }
+
+        // nothing found up the tree; a bare .csproj in the cwd is still loadable
+        if (Directory.EnumerateFiles(cwd, "*.csproj").Any())
+            return cwd;
+        return null;
     }
 
     private static void PrintHelp()
@@ -151,7 +162,8 @@ internal static class Program
             0 when at least one query produced results, 1 when all were empty/failed.
 
             options:
-              -s, --solution   target solution/project/dir (default: walk up from cwd)
+              -s, --solution   target solution/project/dir (default: walk up from cwd;
+                               exits 2 when no .slnx/.sln/.csproj is found)
               --syntax         force syntax-only mode (skip MSBuild load)
               -j, --json       JSON on stdout (progress/diagnostics go to stderr)
             """);

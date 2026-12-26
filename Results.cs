@@ -25,7 +25,9 @@ internal static class Results
             }
             else
             {
-                Console.WriteLine($"{r.File}:{r.Line}: {r.Text}");
+                // single-line rows keep the historical 200-char terminal trim; JSON gets the full text
+                var text = r.Text.Length > 200 ? r.Text[..200] + "…" : r.Text;
+                Console.WriteLine($"{r.File}:{r.Line}: {text}");
             }
         }
     }

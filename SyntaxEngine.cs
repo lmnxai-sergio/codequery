@@ -22,6 +22,9 @@ internal static class SyntaxEngine
 
         // stream one file at a time so only a single parse tree is alive at once
         var results = new List<QueryResult>();
+        // names of every declaration seen while scanning, used only to suggest
+        // alternatives when a symbols query matches nothing
+        HashSet<string>? seenNames = command == "symbols" ? new HashSet<string>(StringComparer.Ordinal) : null;
         foreach (var f in EnumerateCs(root))
         {
             SyntaxTree tree;
@@ -41,7 +44,7 @@ internal static class SyntaxEngine
             switch (command)
             {
                 case "symbols":
-                    ScanSymbols(results, root, f, tree, simple);
+                    ScanSymbols(results, root, f, tree, simple, seenNames);
                     break;
                 case "callers":
                     ScanReferences(results, root, f, tree, simple, invocationOnly: true);
@@ -62,12 +65,33 @@ internal static class SyntaxEngine
                     throw new ArgumentException($"unknown command: {command}");
             }
         }
+        if (results.Count == 0)
+            WarnNoResults(query, seenNames);
         return Dedup(results);
+    }
+
+    private static void WarnNoResults(string query, HashSet<string>? seenNames)
+    {
+        var message = $"no results for '{query}'";
+        if (seenNames is { Count: > 0 })
+        {
+            var suggestions = new List<string>();
+            foreach (var n in seenNames)
+            {
+                if (n.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    query.Contains(n, StringComparison.OrdinalIgnoreCase))
+                    suggestions.Add(n);
+            }
+            suggestions.Sort(StringComparer.Ordinal);
+            if (suggestions.Count > 0)
+                message += $"; did you mean: {string.Join(", ", suggestions.Take(5))}?";
+        }
+        Console.Error.WriteLine($"warning: {message}");
     }
 
     // ---- per-file scans (single DescendantNodes pass each) -----------------
 
-    private static void ScanSymbols(List<QueryResult> results, string root, string path, SyntaxTree tree, string simple)
+    private static void ScanSymbols(List<QueryResult> results, string root, string path, SyntaxTree tree, string simple, HashSet<string>? seenNames)
     {
         foreach (var node in tree.GetRoot().DescendantNodes())
         {
@@ -76,11 +100,20 @@ internal static class SyntaxEngine
                 case BaseTypeDeclarationSyntax t when t.Identifier.ValueText == simple:
                     results.Add(At(root, path, t, KindOf(t), HeaderOf(t)));
                     break;
+                case BaseTypeDeclarationSyntax t:
+                    seenNames?.Add(t.Identifier.ValueText);
+                    break;
                 case DelegateDeclarationSyntax d when d.Identifier.ValueText == simple:
                     results.Add(At(root, path, d, "delegate", HeaderOf(d)));
                     break;
+                case DelegateDeclarationSyntax d:
+                    seenNames?.Add(d.Identifier.ValueText);
+                    break;
                 case MethodDeclarationSyntax m when m.Identifier.ValueText == simple:
                     results.Add(At(root, path, m, "method", SignatureOf(m)));
+                    break;
+                case MethodDeclarationSyntax m:
+                    seenNames?.Add(m.Identifier.ValueText);
                     break;
                 case ConstructorDeclarationSyntax c when c.Identifier.ValueText == simple:
                     results.Add(At(root, path, c, "ctor", SignatureOf(c)));
@@ -88,14 +121,26 @@ internal static class SyntaxEngine
                 case PropertyDeclarationSyntax p when p.Identifier.ValueText == simple:
                     results.Add(At(root, path, p, "property", SignatureOf(p)));
                     break;
+                case PropertyDeclarationSyntax p:
+                    seenNames?.Add(p.Identifier.ValueText);
+                    break;
                 case EventDeclarationSyntax e when e.Identifier.ValueText == simple:
                     results.Add(At(root, path, e, "event", SignatureOf(e)));
                     break;
+                case EventDeclarationSyntax e:
+                    seenNames?.Add(e.Identifier.ValueText);
+                    break;
                 case FieldDeclarationSyntax f:
                     AddFieldVars(results, root, path, f, f.Declaration, "field", SignatureOf(f), simple);
+                    if (seenNames is not null)
+                        foreach (var v in f.Declaration.Variables)
+                            seenNames.Add(v.Identifier.ValueText);
                     break;
                 case EventFieldDeclarationSyntax ef:
                     AddFieldVars(results, root, path, ef, ef.Declaration, "event", SignatureOf(ef), simple);
+                    if (seenNames is not null)
+                        foreach (var v in ef.Declaration.Variables)
+                            seenNames.Add(v.Identifier.ValueText);
                     break;
             }
         }
@@ -372,7 +417,7 @@ internal static class SyntaxEngine
         if (line < 0 || line >= text.Lines.Count)
             return "";
         var s = text.Lines[line].ToString().Trim();
-        return s.Length > 200 ? s[..200] + "…" : s;
+        return s;
     }
 
     private static QueryResult At(string root, string path, SyntaxNode node, string kind, string text)
